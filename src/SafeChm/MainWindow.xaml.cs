@@ -48,13 +48,12 @@ public partial class MainWindow : Window
         var uri = e.Uri;
         if (IsChmLocal(uri)) return;
 
-        if (uri.StartsWith("ms-its:", StringComparison.OrdinalIgnoreCase) ||
-            uri.StartsWith("mk:@MSITStore:", StringComparison.OrdinalIgnoreCase))
+        if (ChmLink.IsArchiveLink(uri))
         {
             e.Cancel = true;
-            var local = RewriteMsIts(uri);
+            var local = ChmLink.Resolve(uri, _chmFile);
             if (local != null)
-                WebView.CoreWebView2!.Navigate("https://chm.local/" + local);
+                WebView.CoreWebView2!.Navigate(local);
             return;
         }
 
@@ -80,21 +79,6 @@ public partial class MainWindow : Window
         || uri.StartsWith("http://chm.local/", StringComparison.OrdinalIgnoreCase)
         || string.Equals(uri, "https://chm.local", StringComparison.OrdinalIgnoreCase);
 
-    private string? RewriteMsIts(string uri)
-    {
-        int idx = uri.IndexOf("::", StringComparison.Ordinal);
-        if (idx < 0) return null;
-        var chmName = Path.GetFileName(uri[..idx].Replace('/', '\\'));
-        if (!string.IsNullOrEmpty(chmName) && _chmFile != null &&
-            !string.Equals(chmName, Path.GetFileName(_chmFile), StringComparison.OrdinalIgnoreCase))
-            return null; // points into a different CHM -> block
-        var inner = uri[(idx + 2)..].TrimStart('/', '\\');
-        if (inner.Length == 0) return null;
-        int frag = inner.IndexOf('#');
-        if (frag >= 0) inner = inner[..frag];
-        return Uri.UnescapeDataString(inner);
-    }
-
     private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
         if (!string.Equals(new Uri(e.Request.Uri).Host, "chm.local", StringComparison.OrdinalIgnoreCase))
@@ -108,15 +92,20 @@ public partial class MainWindow : Window
     {
         try
         {
-            _chmFile = path;
-            _cacheDir = ChmCache.Extract(path);
-            Title = $"SafeChm - {Path.GetFileName(path)}";
-            var toc = LoadToc();
-            PopulateTree(toc);
+            var cacheDir = ChmCache.Extract(path);
+            var toc = LoadToc(cacheDir);
+            var page = FindDefaultPage(cacheDir, toc, path);
             var core = WebView.CoreWebView2!;
             try { core.ClearVirtualHostNameToFolderMapping("chm.local"); } catch { }
-            core.SetVirtualHostNameToFolderMapping("chm.local", _cacheDir, CoreWebView2HostResourceAccessKind.DenyCors);
-            core.Navigate("https://chm.local/" + FindDefaultPage(_cacheDir, toc));
+            core.SetVirtualHostNameToFolderMapping("chm.local", cacheDir, CoreWebView2HostResourceAccessKind.DenyCors);
+            _chmFile = path;
+            _cacheDir = cacheDir;
+            Title = $"SafeChm - {Path.GetFileName(path)}";
+            PopulateTree(toc);
+            ResultsList.ItemsSource = null;
+            SearchBox.Clear();
+            ShowToc();
+            core.Navigate(page);
         }
         catch (Exception ex)
         {
@@ -124,10 +113,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private List<TocEntry> LoadToc()
+    private static List<TocEntry> LoadToc(string cacheDir)
     {
-        if (_cacheDir == null) return new();
-        var hhc = Directory.EnumerateFiles(_cacheDir, "*.hhc", SearchOption.AllDirectories).FirstOrDefault();
+        var hhc = Directory.EnumerateFiles(cacheDir, "*.hhc", SearchOption.AllDirectories).FirstOrDefault();
         if (hhc == null) return new();
         var bytes = File.ReadAllBytes(hhc);
         return TocParser.Parse(EncodingDetector.Detect(bytes).GetString(bytes));
@@ -154,33 +142,27 @@ public partial class MainWindow : Window
 
     private void OnTocSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (e.NewValue is TreeViewItem { Tag: string local } && local.Length > 0)
-            NavigateLocal(local);
+        if (e.NewValue is TreeViewItem { Tag: string local } && ChmLink.Resolve(local, _chmFile) is { } uri)
+            WebView.CoreWebView2?.Navigate(uri);
     }
 
-    private void NavigateLocal(string local) =>
-        WebView.CoreWebView2?.Navigate("https://chm.local/" + Normalize(local));
-
-    private static string Normalize(string local) =>
-        string.Join("/", local.Replace('\\', '/').TrimStart('/').Split('/').Select(Uri.EscapeDataString));
-
-    private static string FindDefaultPage(string dir, List<TocEntry> toc)
+    private static string FindDefaultPage(string dir, List<TocEntry> toc, string chmFile)
     {
         string? first = null;
         void Walk(IEnumerable<TocEntry> entries)
         {
             foreach (var e in entries)
             {
-                if (first == null && !string.IsNullOrEmpty(e.Local)) first = e.Local;
+                if (first == null) first = ChmLink.Resolve(e.Local, chmFile);
                 if (first == null) Walk(e.Children);
             }
         }
         Walk(toc);
-        if (first != null) return Normalize(first);
+        if (first != null) return first;
         foreach (var cand in new[] { "index.html", "index.htm", "default.htm", "default.html" })
-            if (File.Exists(Path.Combine(dir, cand))) return cand;
+            if (File.Exists(Path.Combine(dir, cand))) return ChmLink.FromFile(cand);
         var any = Directory.EnumerateFiles(dir, "*.htm?", SearchOption.AllDirectories).FirstOrDefault();
-        return any != null ? Path.GetRelativePath(dir, any).Replace('\\', '/') : "";
+        return ChmLink.FromFile(any != null ? Path.GetRelativePath(dir, any) : "");
     }
 
     private void OnOpen(object sender, RoutedEventArgs e)
@@ -237,7 +219,7 @@ public partial class MainWindow : Window
     private void OnResultSelected(object sender, SelectionChangedEventArgs e)
     {
         if (ResultsList.SelectedItem is SearchResult r)
-            NavigateLocal(r.RelativePath);
+            WebView.CoreWebView2?.Navigate(ChmLink.FromFile(r.RelativePath));
     }
 
     private void OnDragOver(object sender, DragEventArgs e)

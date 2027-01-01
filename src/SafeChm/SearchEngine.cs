@@ -18,7 +18,11 @@ public static class SearchEngine
             var ext = Path.GetExtension(file).ToLowerInvariant();
             if (ext != ".htm" && ext != ".html") continue;
             string html;
-            try { html = EncodingDetector.Detect(File.ReadAllBytes(file)).GetString(File.ReadAllBytes(file)); }
+            try
+            {
+                var bytes = File.ReadAllBytes(file);
+                html = EncodingDetector.Detect(bytes).GetString(bytes);
+            }
             catch { continue; }
             var text = StripTags(html);
             int idx = text.IndexOf(query, StringComparison.OrdinalIgnoreCase);
@@ -32,7 +36,7 @@ public static class SearchEngine
 
     public static string StripTags(string html)
     {
-        var text = Regex.Replace(html, @"(?is)<(script|style)\b.*?</\1\s*>", " ");
+        var text = Regex.Replace(html, @"(?is)<!--.*?(?:-->|\z)|<(script|style)(?=[\s/>]).*?(?:</\1\s*>|\z)", " ");
         text = Regex.Replace(text, @"(?s)<[^>]+>", " ");
         text = WebUtility.HtmlDecode(text);
         text = text.Replace('\u00A0', ' ').Replace("&nbsp;", " ");
