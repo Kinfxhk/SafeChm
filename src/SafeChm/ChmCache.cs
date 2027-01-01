@@ -13,23 +13,36 @@ public static class ChmCache
 
     public static string DirFor(string chmPath)
     {
-        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(chmPath))).ToLowerInvariant();
+        using var stream = File.OpenRead(chmPath);
+        var hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
         return Path.Combine(CacheRoot, hash);
     }
 
     // Extract the CHM into cache/<sha256>, reusing an existing extraction.
-    public static string Extract(string chmPath)
-    {
-        var dir = DirFor(chmPath);
-        if (Directory.Exists(dir)) return dir;
-        var tmp = dir + ".tmp";
-        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-        Directory.CreateDirectory(tmp);
-        var root = Path.GetFullPath(tmp) + Path.DirectorySeparatorChar;
-        using (var archive = new ArchiveFile(chmPath))
+    public static string Extract(string chmPath) =>
+        GetOrExtract(DirFor(chmPath), root =>
+        {
+            using var archive = new ArchiveFile(chmPath);
             archive.Extract(entry => SafeTarget(root, entry.FileName));
-        Directory.Move(tmp, dir);
-        return dir;
+        });
+
+    internal static string GetOrExtract(string dir, Action<string> extract)
+    {
+        if (Directory.Exists(dir)) return dir;
+        var tmp = Path.Combine(Path.GetDirectoryName(dir)!, $"{Guid.NewGuid():N}.tmp");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            extract(Path.GetFullPath(tmp) + Path.DirectorySeparatorChar);
+            try { Directory.Move(tmp, dir); }
+            catch (IOException) when (Directory.Exists(dir)) { } // Another viewer finished first.
+            return dir;
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     // CHM is untrusted input: refuse entries that would land outside the cache dir (zip-slip).

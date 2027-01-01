@@ -6,6 +6,44 @@ public class ChmCacheTests
 {
     private const string Root = @"C:\cache\abc\";
 
+    [Fact]
+    public void FailedExtraction_RemovesPartialFiles()
+    {
+        var parent = Directory.CreateTempSubdirectory();
+        try
+        {
+            var dir = Path.Combine(parent.FullName, "book");
+            Assert.Throws<InvalidDataException>(() => ChmCache.GetOrExtract(dir, root =>
+            {
+                File.WriteAllText(Path.Combine(root, "index.htm"), "partial");
+                throw new InvalidDataException();
+            }));
+            Assert.Empty(parent.EnumerateFileSystemInfos());
+        }
+        finally { parent.Delete(true); }
+    }
+
+    [Fact]
+    public void OverlappingExtractions_KeepFirstCompletedCopy()
+    {
+        var parent = Directory.CreateTempSubdirectory();
+        try
+        {
+            var dir = Path.Combine(parent.FullName, "book");
+            ChmCache.GetOrExtract(dir, first =>
+            {
+                var file = Path.Combine(first, "index.htm");
+                File.WriteAllText(file, "slower");
+                ChmCache.GetOrExtract(dir, second =>
+                    File.WriteAllText(Path.Combine(second, "index.htm"), "faster"));
+                Assert.True(File.Exists(file));
+            });
+            Assert.Equal("faster", File.ReadAllText(Path.Combine(dir, "index.htm")));
+            Assert.Single(parent.EnumerateDirectories());
+        }
+        finally { parent.Delete(true); }
+    }
+
     [Theory]
     [InlineData(@"..\evil.exe")]
     [InlineData(@"sub\..\..\evil.exe")]

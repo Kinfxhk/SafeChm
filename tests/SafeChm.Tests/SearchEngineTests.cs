@@ -16,6 +16,13 @@ public class SearchEngineTests
     }
 
     [Fact]
+    public void StripTags_OmitsCommentsAndUnclosedScriptOrStyle()
+    {
+        Assert.Equal("A B", SearchEngine.StripTags("A<!-- <b>hidden</b> -->B<script>hidden"));
+        Assert.Equal("A", SearchEngine.StripTags("A<STYLE>hidden"));
+    }
+
+    [Fact]
     public void Search_FindsFile_CaseInsensitive_WithTitleAndSnippet()
     {
         var dir = Path.Combine(Path.GetTempPath(), "safechm-test-" + Guid.NewGuid().ToString("N"));

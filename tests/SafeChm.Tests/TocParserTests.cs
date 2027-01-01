@@ -76,6 +76,52 @@ public class TocParserTests
     }
 
     [Fact]
+    public void Parses_DecodedNamesAndTargets()
+    {
+        const string hhc = """
+            <OBJECT type="text/sitemap">
+                <param name="Name" value="A &amp; B">
+                <param name="Local" value="A&amp;B.htm?one=1&amp;two=2#part">
+            </OBJECT>
+            """;
+        var entry = Assert.Single(TocParser.Parse(hhc));
+        Assert.Equal("A & B", entry.Name);
+        Assert.Equal("A&B.htm?one=1&two=2#part", entry.Local);
+    }
+
+    [Fact]
+    public void FallsBackToGbk_WhenBytesAreInvalidUtf8AndBig5()
+    {
+        // 頁 is ED 93 in GBK. 93 is not a valid Big5 trail byte.
+        var bytes = Encoding.GetEncoding(936).GetBytes("<param name='Name' value='頁面'>");
+        Assert.Contains("頁面", EncodingDetector.Detect(bytes).GetString(bytes));
+    }
+
+    [Theory]
+    [InlineData("<meta charset='utf-7'>")]
+    [InlineData("<p>charset=big5</p>")]
+    public void UnsupportedOrUnrelatedCharset_DoesNotOverrideUtf8(string header)
+    {
+        var bytes = Encoding.UTF8.GetBytes(header + "第一章");
+        Assert.Equal(65001, EncodingDetector.Detect(bytes).CodePage);
+    }
+
+    [Fact]
+    public void Utf8Bom_TakesPrecedenceOverStaleMeta()
+    {
+        var bytes = Encoding.UTF8.GetBytes("\uFEFF<meta charset=big5>第一章");
+        Assert.Equal(65001, EncodingDetector.Detect(bytes).CodePage);
+    }
+
+    [Fact]
+    public void HonorsDeclaredGbk_WhenBytesAreAlsoValidBig5()
+    {
+        var bytes = Encoding.GetEncoding(936).GetBytes(
+            "<meta http-equiv='Content-Type' content='text/html; charset=gb2312'>中文");
+        Assert.Equal(936, EncodingDetector.Detect(bytes).CodePage);
+    }
+
+    [Fact]
     public void Parses_Big5_Sitemap_Bytes()
     {
         // "第一章" encoded in Big5 (950), no <meta charset> present.

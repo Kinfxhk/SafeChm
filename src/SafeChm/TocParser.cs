@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace SafeChm;
@@ -37,7 +38,7 @@ public static class TocParser
         var v = Regex.Match(tag.Value,
             @"value\s*=\s*(""(?<v>[^""]*)""|'(?<v>[^']*)'|(?<v>[^\s>]+))",
             RegexOptions.IgnoreCase);
-        return v.Success ? v.Groups["v"].Value : "";
+        return v.Success ? WebUtility.HtmlDecode(v.Groups["v"].Value) : "";
     }
 
     private static List<TocEntry> BuildTree(List<(int Depth, string Name, string Local)> items)
